@@ -706,7 +706,9 @@ DESKTOP_REPLY_HINT = (
     "Hermes app chat (desktop, web or mobile). For setup, give one plain next step; skip internals unless "
     "needed or requested. GitHub Markdown renders (tables, highlighted code, $...$ math, tasks, callouts). "
     "Local files ONLY via MEDIA:/absolute/path/to/file (local Markdown images blocked): images/audio/video "
-    "inline, others as cards with Download and preview. Remote images: ![alt](url)."
+    "inline, others as cards with Download and preview. Cards render AT the tag's position — if you use "
+    "pointer language about a delivered file (\"attached above: Name.pdf\"), the MEDIA: tag must come BEFORE "
+    "that sentence; never refer to a card that has not already been emitted. Remote images: ![alt](url)."
 )
 
 # Hints for core surfaces only. A messaging platform's hint ships with its plugin
