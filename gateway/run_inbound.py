@@ -1399,6 +1399,10 @@ class GatewayInboundMixin(
         _answered, _reply = await self._hm_pre_turn_intercepts(event, source, _quick_key, is_internal)
         if _answered:
             return _reply
+        if is_internal:
+            # Fork patch #14: coerce a deferred clarify answer (gateway/api_clarify_deferred.py)
+            from gateway.api_clarify_deferred import maybe_rewrite_api_answer
+            maybe_rewrite_api_answer(event, source, _quick_key)
 
         _owned, _authority_reply = await self._hm_authority_admission(event, source, _quick_key, is_internal)
         if _owned:
