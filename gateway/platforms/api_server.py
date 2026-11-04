@@ -116,6 +116,7 @@ from gateway.platforms import (
     api_server_room_dispatch as _room_dispatch, api_server_room_grants as _room_grants, api_server_runs as _api_runs)
 from gateway.platforms import api_server_drain as _api_drain, docker_media_paths as _docker_media
 from gateway.platforms import api_server_compaction as _compact
+from gateway.platforms import api_server_response_cancel as _resp_cancel
 from gateway.platforms.api_server_openai_routes import OpenAICompatRoutesMixin
 from gateway.platforms.api_server_memory_sessions import ApiServerMemorySessions
 from gateway.platforms.api_server_bot_chat import reset_local_title_owner
@@ -1608,6 +1609,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # gateway/platforms/api_server_compaction.py (re-add after hermes update)
         routes.append(("POST", "/v1/responses/{response_id}/compress",
                        functools.partial(_compact.handle_compact_response, self)))
+        # stop-button cancel over HTTP (OWUI hermes pipe stop): see
+        # gateway/platforms/api_server_response_cancel.py (re-add after hermes update)
+        routes.append(("POST", "/v1/responses/{response_id}/cancel",
+                       functools.partial(_resp_cancel.handle_cancel_response, self)))
         routes.extend(_room_grants._http_routes(self))
         routes.extend(_api_runs._http_routes(self))
         if _CRON_AVAILABLE:
