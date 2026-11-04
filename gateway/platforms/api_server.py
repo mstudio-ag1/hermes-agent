@@ -1613,6 +1613,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # gateway/platforms/api_server_response_cancel.py (re-add after hermes update)
         routes.append(("POST", "/v1/responses/{response_id}/cancel",
                        functools.partial(_resp_cancel.handle_cancel_response, self)))
+        routes.append(("POST", "/v1/sessions/{session_key}/cancel",
+                       functools.partial(_resp_cancel.handle_cancel_session, self)))
         routes.extend(_room_grants._http_routes(self))
         routes.extend(_api_runs._http_routes(self))
         if _CRON_AVAILABLE:

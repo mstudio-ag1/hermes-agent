@@ -14,16 +14,23 @@ upstream-owned file (zero fork commits) - aliasing there is an upstream-function
 which this fork deliberately avoids. This module closes the gap the compaction patch
 set the pattern for: fork-owned module + the two integration lines below.
 
-INTEGRATION (2 lines in gateway/platforms/api_server.py, ship in git with this module):
+INTEGRATION (3 lines in gateway/platforms/api_server.py, ship in git with this module):
     # near the other platform-module imports:
     from gateway.platforms import api_server_response_cancel as _resp_cancel
     # directly after the _compact routes.append(...):
     routes.append(("POST", "/v1/responses/{response_id}/cancel",
                    functools.partial(_resp_cancel.handle_cancel_response, self)))
+    routes.append(("POST", "/v1/sessions/{session_key}/cancel",
+                   functools.partial(_resp_cancel.handle_cancel_session, self)))
 
 WIRE CONTRACT (v1):
     POST /v1/responses/{response_id}/cancel        (API key auth, like every route)
     POST /v1/responses/{response_id}/cancel?scope=queued   (queued rows only)
+    POST /v1/sessions/{session_key}/cancel          (stop by DECLARED SESSION KEY - the
+        boot-window stop: the pipe pressed stop before response.created reached it, so
+        no response id exists client-side, yet the admission is already committed. The
+        key is the exact X-Hermes-Session-Key value (incl. -gN), and only its bearer
+        (the route's API key) can stop it. Unknown key = 404 session_not_found.)
     -> 200 {"object": "hermes.response.cancel", "response_id": str, "session_id": str,
             "scope": str, "settled": bool, "cancelled": [entry], "stopping": [entry],
             "already_settled": [entry]}
@@ -163,3 +170,56 @@ async def handle_cancel_response(adapter_self: Any, request: Any) -> Any:
     return web.json_response({"object": "hermes.response.cancel",
                               "response_id": rid, "session_id": session_id,
                               "scope": "queued" if queued_only else "all", **results})
+
+
+async def handle_cancel_session(adapter_self: Any, request: Any) -> Any:
+    """POST /v1/sessions/{session_key}/cancel — the BOOT-WINDOW stop (patch #18).
+
+    The OWUI pipe presses stop after its POST was admitted but before
+    ``response.created`` was parsed, so no response id exists client-side. The one
+    thing the pipe always holds is the session key it declared on that POST, and
+    the just-cancelled send is the session's OLDEST active admission (its POST
+    precedes everything else on the session). So the default cancels exactly one
+    row, oldest first — a later message the user retyped after the stop queues
+    behind it and is left alone. ``?scope=all`` is the blunt variant (every active
+    row) for keyed clients that want the OpenCode-style full stop without ever
+    having held a response id.
+
+    Unknown/undeclared key -> 404 (the pipe treats that like "not committed yet"
+    and retries once); session with nothing active -> 200 with empty buckets
+    (the turn raced ahead and settled — the answer simply went unwatched)."""
+    from aiohttp import web
+    from gateway.platforms.api_server import _error_response
+
+    auth_err = adapter_self._check_auth(request)
+    if auth_err:
+        return auth_err
+    session_key = request.match_info["session_key"].strip()
+    if not session_key:
+        return _error_response("Session key required", 404, code="session_not_found")
+    import asyncio
+    session_id = await asyncio.to_thread(adapter_self._declared_conversation_session,
+                                         session_key)
+    if not session_id:
+        return _error_response(f"No session bound to key: {session_key}", 404,
+                               code="session_not_found")
+    authority = getattr(adapter_self.gateway_runner, "session_authority", None)
+    if authority is None:
+        return _error_response(
+            "Run cancel is only supported under session authority", 409,
+            code="cancel_not_supported")
+
+    all_rows = request.query.get("scope") == "all"
+    rows = active_api_admissions(authority, session_id, queued_only=False)
+    if not all_rows:
+        rows = rows[:1]
+    results = await cancel_admissions(adapter_self, rows)
+    logger.info("[api_server] session cancel (key %s, session %s, scope=%s): "
+                "%d cancelled, %d stopping, %d already settled",
+                session_key, session_id[:8], "all" if all_rows else "first",
+                len(results["cancelled"]), len(results["stopping"]),
+                len(results["already_settled"]))
+    return web.json_response({"object": "hermes.session.cancel",
+                              "response_id": None, "session_key": session_key,
+                              "session_id": session_id,
+                              "scope": "all" if all_rows else "first", **results})
