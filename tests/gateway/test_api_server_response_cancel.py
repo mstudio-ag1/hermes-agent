@@ -1,4 +1,5 @@
-"""Fork patch #16 — response-scoped cancel over HTTP (api_server_response_cancel.py).
+"""Fork patches #16 + #18 — response-scoped and session-key-scoped cancel over
+HTTP (api_server_response_cancel.py).
 
 Kept as a fork test file so a future ``hermes-full-update`` rebase flags it alongside
 the integration anchors if upstream ever ships a responses-lane cancel (at which point
@@ -47,10 +48,11 @@ class _Runner:
 
 
 class _Adapter:
-    def __init__(self, store=None, authority=None, auth_err=None):
+    def __init__(self, store=None, authority=None, auth_err=None, keys=None):
         self._store = store if store is not None else _Store()
         self.gateway_runner = _Runner(authority)
         self._auth_err = auth_err
+        self._keys = keys
 
     def _check_auth(self, request):
         return self._auth_err
@@ -58,10 +60,19 @@ class _Adapter:
     def _current_response_store(self):
         return self._store
 
+    def _declared_conversation_session(self, key):
+        return (self._keys or {}).get(key)
+
 
 class _Request:
     def __init__(self, rid, query=None):
         self.match_info = {"response_id": rid}
+        self.query = query or {}
+
+
+class _SessionRequest:  # POST /v1/sessions/{session_key}/cancel
+    def __init__(self, key, query=None):
+        self.match_info = {"session_key": key}
         self.query = query or {}
 
 
@@ -225,3 +236,73 @@ def test_flap_statuses_land_in_already_settled():
         assert body["settled"] is True
         assert body["already_settled"][0]["status"] == "completed"
     _with_stop_run(flap, go)
+
+
+# ---- fork patch #18: session-key-scoped stop (boot window) -------------------
+# The pipe presses stop after POST-accepted-but-before-created, holding only the
+# declared session key. The route stops that leg = the session's OLDEST active
+# admission; anything the user retyped meanwhile queues behind it and survives.
+
+KEY = "owui-abc123-g1"
+
+
+def _keyed_adapter(authority, keys=None):
+    return _Adapter(authority=authority, keys=keys if keys is not None else {KEY: SESSION})
+
+
+def test_session_route_unknown_key_is_404():
+    resp = asyncio.run(rc.handle_cancel_session(
+        _keyed_adapter(_seed_authority(), keys={}), _SessionRequest(KEY)))
+    assert resp.status == 404
+    assert "session_not_found" in resp.body.decode()
+
+
+def test_session_route_legacy_mode_is_409():
+    resp = asyncio.run(rc.handle_cancel_session(
+        _Adapter(authority=None, keys={KEY: SESSION}), _SessionRequest(KEY)))
+    assert resp.status == 409
+    assert "cancel_not_supported" in resp.body.decode()
+
+
+def test_session_route_stops_oldest_row_only():
+    authority = _seed_authority(
+        ("a-s1", "s1", "api", SESSION, "started", None),          # the booting leg
+        ("a-q2", "q2", "api", SESSION, "queued", None),           # retyped message
+        ("a-t1", "t1", "api", SESSION, "terminal", "interrupted"))
+
+    def go():
+        resp = asyncio.run(rc.handle_cancel_session(
+            _keyed_adapter(authority), _SessionRequest(KEY)))
+        body = _body(resp)
+        assert _STOPPED == ["s1"]  # exactly one row: the oldest, never the newer queue
+        assert body["object"] == "hermes.session.cancel"
+        assert body["scope"] == "first" and body["response_id"] is None
+        assert body["session_id"] == SESSION and body["session_key"] == KEY
+        assert [e["request_id"] for e in body["stopping"]] == ["s1"]
+        assert body["settled"] is False
+    _with_stop_run(_fake_stop_run_ok, go)
+
+
+def test_session_route_scope_all_stops_every_active_row():
+    authority = _seed_authority(
+        ("a-s1", "s1", "api", SESSION, "started", None),
+        ("a-q2", "q2", "api", SESSION, "queued", None))
+
+    def go():
+        resp = asyncio.run(rc.handle_cancel_session(
+            _keyed_adapter(authority), _SessionRequest(KEY, query={"scope": "all"})))
+        body = _body(resp)
+        assert _STOPPED == ["s1", "q2"]
+        assert body["scope"] == "all"
+    _with_stop_run(_fake_stop_run_ok, go)
+
+
+def test_session_route_nothing_active_is_empty_200():
+    # The boot leg raced ahead and settled (or was never admitted): the pipe's
+    # retry trigger is "all buckets empty", so the wire must say exactly that.
+    authority = _seed_authority(("a-t1", "t1", "api", SESSION, "terminal", "completed"))
+    resp = asyncio.run(rc.handle_cancel_session(
+        _keyed_adapter(authority), _SessionRequest(KEY)))
+    body = _body(resp)
+    assert resp.status == 200 and body["settled"] is True
+    assert body["cancelled"] == [] and body["stopping"] == [] and body["already_settled"] == []
