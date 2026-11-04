@@ -364,8 +364,15 @@ class GatewayTurnPersistenceMixin:
         messages = agent_result.get("messages") or []
         start = agent_result.get("current_turn_user_idx")
         if type(start) is int and 0 <= start < len(messages) and messages[start].get("role") == "user":
-            return failed_turn_notice(messages[start:])
-        return failed_turn_notice(_current_turn_messages(messages, agent_result.get("history_offset", 0)))
+            turn_messages = messages[start:]
+        else:
+            turn_messages = _current_turn_messages(messages, agent_result.get("history_offset", 0))
+        try:  # fork(api_turn_stop_copy): honest copy for a user-stopped turn (notice
+              # itself falls through to the shared failed_turn_notice, partial included)
+            from gateway.platforms.api_turn_stop_copy import notice
+            return notice(turn_messages, agent_result)
+        except Exception:
+            return failed_turn_notice(turn_messages)
 
     async def _hmwa_close_failed_turn(self, session_id, notice):
         """Append the gateway-owned assistant boundary iff the durable tail is open (a user row, or the

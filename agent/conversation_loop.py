@@ -1924,6 +1924,15 @@ def _redact_display_metadata(metadata: dict) -> dict:
     return {k: _redact(v) for k, v in metadata.items()}
 
 
+def _hmwa_fork_notice(turn_messages, result, agent):  # fork(api_turn_stop_copy): keep after hermes updates
+    """Boundary copy with the honest user-stop variant; fail-open to upstream."""
+    try:
+        from gateway.platforms.api_turn_stop_copy import notice
+        return notice(turn_messages, result, agent)
+    except Exception:
+        return failed_turn_notice(turn_messages)
+
+
 def _close_durable_failed_turn(agent, result: Any) -> None:
     """Append a Hermes-authored assistant boundary when a failed turn left its durable tail open
     (``OPEN_TURN_TAIL_ROLES``: the accepted ``user`` row, or a ``tool`` row when a call ran before
@@ -1971,7 +1980,7 @@ def _close_durable_failed_turn(agent, result: Any) -> None:
         start = result.get("current_turn_user_idx")
         turn_messages = messages[start:] if isinstance(start, int) and 0 <= start < len(messages) else messages
         boundary = {
-            "role": "assistant", "content": failed_turn_notice(turn_messages), "display_kind": FAILED_TURN_DISPLAY_KIND,
+            "role": "assistant", "content": _hmwa_fork_notice(turn_messages, result, agent), "display_kind": FAILED_TURN_DISPLAY_KIND,  # fork(api_turn_stop_copy)
         }
         if failure := _failed_turn_display_metadata(agent, result):
             boundary["display_metadata"] = failure

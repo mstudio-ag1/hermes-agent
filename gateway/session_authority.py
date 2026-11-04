@@ -1349,7 +1349,7 @@ class SessionAuthority:
             row = admission_row(await authority_persistence(self).aio.admissions.get(admission_id=requested))
         return self._receipt(row)
 
-    async def interrupt(self, actor, ref, generation, *, on_stopped=None):
+    async def interrupt(self, actor, ref, generation, *, on_stopped=None, message=None):  # fork(api_turn_stop_copy): optional stop cause
         self.authorize(actor, ref, 'session:control')
         handle = self._handle(ref)
         if handle.execution_generation != generation:
@@ -1380,7 +1380,14 @@ class SessionAuthority:
         from gateway.run_plugin_injection import wake_background_wait
         wake_background_wait(self, ref, person_input=True)  # a Stop never sits out a plugin turn's grace
         if agent is not None:
-            request_hard_interrupt(agent)
+            if message is not None:  # fork(api_turn_stop_copy): the exit owners clear
+                # the standard slot before the failed-turn closers run; this stamp lets
+                # gateway/platforms/api_turn_stop_copy.py still name the stop's cause.
+                try:
+                    agent._stop_copy_cause = message
+                except Exception:
+                    pass
+            request_hard_interrupt(agent, message)
         if parent is not None:
             request_children_hard_interrupt(parent)
         if on_stopped is not None:
