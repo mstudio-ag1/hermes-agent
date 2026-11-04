@@ -159,7 +159,10 @@ async def stop_run(adapter, run_id):
                 waiter.set_result(None)
             return run_projection(adapter, run_id)
     if row['status'] == 'started':
-        await authority.interrupt(actor, ref, row['generation'])
+        # fork(api_turn_stop_copy): name this the user's Stop so the turn's
+        # transcript boundary says so honestly (gateway/platforms/api_turn_stop_copy.py).
+        from gateway.run import _INTERRUPT_REASON_STOP
+        await authority.interrupt(actor, ref, row['generation'], message=_INTERRUPT_REASON_STOP)
         adapter._stopping_run_ids.add(run_id)
         return {'run_id': run_id, 'status': 'stopping', 'admission_id': row['admission_id']}
     elif row['status'] == 'unknown':

@@ -901,7 +901,7 @@ class SessionAuthority:
         self._schedule(ref)
         return self._receipt(row)
 
-    async def interrupt(self, actor, ref, generation):
+    async def interrupt(self, actor, ref, generation, message=None):  # fork(api_turn_stop_copy): optional stop cause
         self.authorize(actor, ref, 'session:control')
         handle = self._handle(ref)
         if handle.execution_generation != generation:
@@ -928,7 +928,14 @@ class SessionAuthority:
         # turn: they keep running and report back; `/stop` and session close/reset end them.
         from agent.interrupt_compat import request_hard_interrupt
         if agent is not None:
-            request_hard_interrupt(agent)
+            if message is not None:  # fork(api_turn_stop_copy): the exit owners clear
+                # the standard slot before the failed-turn closers run; this stamp lets
+                # gateway/platforms/api_turn_stop_copy.py still name the stop's cause.
+                try:
+                    agent._stop_copy_cause = message
+                except Exception:
+                    pass
+            request_hard_interrupt(agent, message)
         return self._handle(ref)
 
     def _classic_turn_holds(self, route):

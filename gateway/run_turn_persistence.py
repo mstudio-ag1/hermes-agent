@@ -318,7 +318,11 @@ class GatewayTurnPersistenceMixin:
             for message in turn_messages
         ):
             return PARTIAL_FAILED_TURN_NOTICE
-        return FAILED_TURN_NOTICE
+        try:  # fork(api_turn_stop_copy): honest copy for a user-stopped turn
+            from gateway.platforms.api_turn_stop_copy import notice
+            return notice(turn_messages, agent_result)
+        except Exception:
+            return FAILED_TURN_NOTICE
 
     async def _hmwa_close_failed_turn(self, session_id, notice):
         """Append the gateway-owned assistant boundary iff the durable tail is open (a user row, or the
