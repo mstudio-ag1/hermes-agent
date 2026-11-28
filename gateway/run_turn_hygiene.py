@@ -893,6 +893,36 @@ class GatewayTurnHygieneMixin:
         # Hygiene can never land with compression disabled; a sub-limit transcript is the identity (#111988).
         if not hs.compression_enabled:
             return self._bound_hygiene_payload(history, hs, session_entry)
+        # ---- fork law (2026-11-27 chained-route compaction incident) --------
+        # Chained api_server clients (the OWUI hermes pipe: previous_response_id
+        # chains) rebuild EVERY prompt from response_store's stored
+        # conversation_history. Hygiene commits its compaction to state.db only,
+        # so on this route its result is invisible to the next prompt: the
+        # measured-prompt trigger can never clear, hygiene re-dispatches a
+        # worker EVERY turn, and that worker's compression lock forces the
+        # turn's own attempts to sit out - a loop that spends a summary LLM
+        # call per turn and shrinks nothing (field: Scriptable chat 2026-11-27;
+        # the fake terminal edges those contended attempts emit are separately
+        # neutralized pipe-side, hermes pipe v7.10.4). The chained-route
+        # compressor that DOES reach the prompt is the turn's INLINE one: its
+        # _compressed result is stored into the chain entry as-is (see the
+        # turn-start note in api_server_openai_routes.py), so the next prompt
+        # is genuinely smaller and the trigger self-clears. That lane owns
+        # chained-route compaction exclusively; session hygiene is skipped
+        # for api_server-sourced sessions. The skip is safe for header-mode
+        # (X-Hermes-Session-Id) api_server continuations too - their history
+        # reloads from state.db, and the inline compressor still guards
+        # prompt size. Payload bounding (identity below the hard limit) still
+        # applies.
+        from gateway.config import Platform
+        if getattr(source, "platform", None) == Platform.API_SERVER:
+            logger.info(
+                "Session hygiene: skipped for chained api_server session %s - "
+                "response_store chaining is immune to state.db commits; the "
+                "turn's inline compressor owns this route's compaction",
+                session_entry.session_id,
+            )
+            return self._bound_hygiene_payload(history, hs, session_entry)
         plan = await self._hmwa_hygiene_plan(hs, history, session_entry, session_key)
         # No compression this turn (under both thresholds, cooldown, or one already in flight): without
         # the bound the model would get the full uncompressed transcript.
