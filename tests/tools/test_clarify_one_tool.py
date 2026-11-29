@@ -27,9 +27,10 @@ def _cb(seen):
 
 def test_schema_shape_is_structurally_single_question():
     props = CLARIFY_ONE_SCHEMA["parameters"]["properties"]
-    assert set(props) == {"question", "choices"}
+    assert set(props) == {"question", "choices", "choice_details"}
     assert CLARIFY_ONE_SCHEMA["parameters"]["required"] == ["question"]
     assert props["choices"]["minItems"] == 2 and props["choices"]["maxItems"] == 3
+    assert props["choice_details"]["items"]["type"] == "string"
     assert "multi_select" not in json.dumps(CLARIFY_ONE_SCHEMA)
     assert CLARIFY_ONE_SCHEMA["parameters"]["properties"]["choices"]["items"]["type"] == "string"
 
@@ -64,3 +65,40 @@ def test_single_option_and_long_options_are_rejected():
 
 def test_missing_callback_reports_unavailable():
     assert "not available" in clarify_one_tool("Which env?", ["staging", "prod"])
+
+
+# ---- choice_details (card option descriptions; validated, never core-bound) --
+
+def test_aligned_choice_details_pass_and_core_stays_string_only():
+    seen = []
+    result = json.loads(clarify_one_tool(
+        "Which color?", ["blue", "green"],
+        choice_details=["the classic widget color", "matches the new casing spec"],
+        callback=_cb(seen)))
+    # The core receives EXACTLY what it did before: decorated string choices,
+    # one question — desktop/CLI/messenger rendering cannot observe details.
+    assert seen[0][0]["choices"] == ["blue (Recommended)", "green"]
+    assert "choice_details" not in seen[0][0]
+    assert result["outcome"] == "submitted"
+    assert result["responses"][0]["user_response"] == "blue"
+
+
+def test_details_without_choices_are_rejected():
+    assert "no choices" in clarify_one_tool(
+        "Any preferences?", None, choice_details=["nonsense"], callback=_cb([]))
+
+
+def test_misaligned_details_are_rejected():
+    assert "BY POSITION" in clarify_one_tool(
+        "Pick?", ["a", "b", "c"], choice_details=["only one line"], callback=_cb([]))
+
+
+def test_non_string_details_are_rejected():
+    assert "array of strings" in clarify_one_tool(
+        "Pick?", ["a", "b"], choice_details=[42], callback=_cb([]))
+
+
+def test_oversize_details_are_rejected():
+    assert "240" in clarify_one_tool(
+        "Pick?", ["a", "b"],
+        choice_details=["x" * 241, ""], callback=_cb([]))

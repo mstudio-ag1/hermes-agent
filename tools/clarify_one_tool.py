@@ -43,6 +43,7 @@ from tools.registry import registry, tool_error
 
 MAX_QUESTION_CHARS = 500   # the OWUI ask_user card truncates at 500
 MAX_CHOICE_CHARS = 80      # card option label cap (detail belongs in the question)
+MAX_DETAIL_CHARS = 240     # card option DESCRIPTION cap (ask_user middleware clamps at 240)
 
 # No maxLength in the JSON schema (same discipline as CLARIFY_SCHEMA: grammar
 # converters are hostile; the handler enforces the limits and errors loudly).
@@ -80,15 +81,35 @@ CLARIFY_ONE_SCHEMA = {
                 "maxItems": 3,
                 "description": "2-3 single-select options (<= 80 characters each, recommended first); omit for open-ended.",
             },
+            "choice_details": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 3,
+                "description": (
+                    "One short line per choice, in the SAME ORDER as `choices` "
+                    "(<= 240 characters each): what the option means or why to "
+                    "pick it. Question cards render it beside the option; omit "
+                    "only when every label is already self-explanatory. Write "
+                    "the substance ONLY: do not restate the choice's label and "
+                    "never prefix a role (\"Recommended:\", \"Alternative:\", "
+                    "\"Wildcard:\") - the display already marks the recommended "
+                    "option, so a restated role is doubled noise."
+                ),
+            },
         },
         "required": ["question"],
     },
 }
 
 
-def clarify_one_tool(question=None, choices=None, callback=None) -> str:
+def clarify_one_tool(question=None, choices=None, choice_details=None, callback=None) -> str:
     """One question -> the global clarify core with a one-entry array (identical
-    normalization, decoration, redaction and result wire shape)."""
+    normalization, decoration, redaction and result wire shape).
+
+    ``choice_details`` is validated here and DELIBERATELY not passed to the
+    core: the consumer is the OWUI card, which reads it off the RAW
+    function_call arguments forwarded on the wire, while desktop/CLI/messenger
+    keep the string-choices presentation byte-for-byte."""
     if callback is None:
         from tools.clarify_tool import _UNAVAILABLE
         return tool_error(_UNAVAILABLE)
@@ -114,6 +135,26 @@ def clarify_one_tool(question=None, choices=None, callback=None) -> str:
             return tool_error(
                 f"{len(over)} choice(s) exceed {MAX_CHOICE_CHARS} characters; the card "
                 "truncates labels — shorten them or fold the detail into the question.")
+    if choice_details is not None:
+        if not isinstance(choice_details, list) or not all(
+            isinstance(d, str) for d in choice_details
+        ):
+            return tool_error(
+                "choice_details must be an array of strings (one line per choice).")
+        if cleaned is None:
+            return tool_error(
+                "choice_details explains `choices` — there are no choices to "
+                "explain; omit it for an open-ended question.")
+        if len(choice_details) != len(choices):
+            return tool_error(
+                f"choice_details has {len(choice_details)} entries but choices has "
+                f"{len(choices)}; they pair BY POSITION — give exactly one detail "
+                "per choice (an empty string skips one).")
+        over_d = [d for d in choice_details if len(d.strip()) > MAX_DETAIL_CHARS]
+        if over_d:
+            return tool_error(
+                f"{len(over_d)} choice_detail(s) exceed {MAX_DETAIL_CHARS} "
+                "characters; the card truncates them — shorten each to one line.")
     return clarify_tool([{"question": q, "choices": cleaned}], callback=callback)
 
 
@@ -127,7 +168,8 @@ registry.register(
     toolset="clarify_one",
     schema=CLARIFY_ONE_SCHEMA,
     handler=lambda args, **kw: clarify_one_tool(
-        args.get("question"), args.get("choices"), callback=kw.get("callback")),
+        args.get("question"), args.get("choices"),
+        choice_details=args.get("choice_details"), callback=kw.get("callback")),
     check_fn=check_clarify_one_requirements,
     emoji="❓",
 )
