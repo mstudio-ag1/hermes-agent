@@ -1701,6 +1701,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return None, _invalid_request("Invalid session key")
         if len(raw) > self._MAX_SESSION_HEADER_LEN:
             return None, _invalid_request("Session key too long")
+        # Tee (2026-11-03, UNCOMMITTED): clarify-card capability declaration for
+        # this session (see gateway/api_clarify_deferred.py). Runs behind the
+        # API-key gate above, so a client cannot pre-poison another session's
+        # notice mode; any import failure is fail-open to text mode.
+        if request.headers.get("X-Hermes-Clarify-Cap", "").strip().lower() == "card":
+            try:
+                from gateway.api_clarify_deferred import turn_card_cap
+                turn_card_cap.set(True)
+            except Exception:
+                logger.debug("clarify card declaration ignored", exc_info=True)
         return raw, None
 
     # -- Responses state ----------------------------------------------------------------
@@ -3643,10 +3653,20 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         loop = asyncio.get_running_loop()
         # ContextVars do not follow run_in_executor threads: capture here, re-enter in _run().
         request_profile = _api_request_profile.get()
+        # Tee (2026-11-03, UNCOMMITTED): clarify-card capability for THIS turn
+        # (see gateway/api_clarify_deferred.py turn_card_cap).
+        try:
+            from gateway.api_clarify_deferred import turn_card_cap as _tcc
+            _clarify_card_cap = bool(_tcc.get())
+        except Exception:
+            _clarify_card_cap = False
 
         def _run():
             from gateway.session_context import clear_session_vars
             with self._profile_scope(request_profile):
+                if _clarify_card_cap:
+                    from gateway.api_clarify_deferred import turn_card_cap
+                    turn_card_cap.set(True)
                 tokens = self._bind_api_server_session(
                     chat_id=session_id or "", session_key=gateway_session_key or session_id or "",
                     session_id=session_id or "", profile=request_profile or "",

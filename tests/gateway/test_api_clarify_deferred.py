@@ -157,3 +157,95 @@ def test_tool_contract_carries_deferred_outcome_and_notice():
     assert result["outcome"] == "deferred"
     assert result["responses"][0]["status"] == "unanswered"
     assert "Q: Ship now?" in result["notice"]
+
+
+# ---- tee 2026-11-03: clarify-card capability (card-mode notices) ----------
+# turn_card_cap is a ContextVar: tests set/reset it directly; the driver's
+# between-case clean() resets it to False (pytest: handled by the fixture).
+
+
+@pytest.fixture(autouse=True)
+def _clean_card_state():
+    acd._card_sessions.clear()
+    tok = acd.turn_card_cap.set(False)
+    yield
+    acd.turn_card_cap.reset(tok)
+    acd._card_sessions.clear()
+
+
+def test_card_mode_notice_suppresses_the_text_block():
+    acd.turn_card_cap.set(True)
+    reply = _defer([{"qid": "q0", "question": "Which env?",
+                     "choices": ["staging", "prod"]}])
+    assert reply is not None and reply["outcome"] == "deferred"
+    n = reply["notice"]
+    assert "native interactive card" in n
+    assert "VERBATIM" not in n and "Q: Which env?" not in n
+    assert SK in acd._card_sessions  # internal key registered for the answer leg
+
+
+def test_card_capability_resets_per_request():
+    tok = acd.turn_card_cap.set(True)
+    acd.turn_card_cap.reset(tok)
+    reply = _defer([{"qid": "q0", "question": "Which env?", "choices": ["a", "b"]}])
+    assert "reproduced VERBATIM" in reply["notice"]  # no cap = text fallback
+
+
+def test_card_mode_answer_tail_forbids_handwritten_blocks():
+    acd.turn_card_cap.set(True)
+    _defer([{"qid": "q0", "question": "Which env?", "choices": ["staging", "prod"]}])
+    acd.turn_card_cap.set(False)  # inbound answer leg: no request context
+    ev = _Event("staging")
+    assert acd.maybe_rewrite_api_answer(ev, _Source("api_server"), SK) is True
+    assert "[clarify answered]" in ev.text
+    assert "shows its card natively" in ev.text
+    assert "numbered block in your reply" not in ev.text
+
+
+def test_card_retry_notice_points_at_the_card():
+    acd.turn_card_cap.set(True)
+    _defer([{"qid": "q0", "question": "Which env?", "choices": ["staging", "prod"]}])
+    acd.turn_card_cap.set(False)
+    ev2 = _Event("9")  # invalid pick: entry stays armed, retry notice rewritten
+    assert acd.maybe_rewrite_api_answer(ev2, _Source("api_server"), SK) is True
+    assert "so its card is re-shown" in ev2.text
+
+
+def test_card_mode_prose_is_the_custom_answer():
+    # Field incident 2026-11-28: the OWUI card's "Other" row forwarded "Mango" as a
+    # plain message; the messenger abandon law ate it (entry dropped, question
+    # answered-as-normal-chat). Card mode must read free text as the custom answer.
+    acd.turn_card_cap.set(True)
+    _defer([{"qid": "q0", "question": "Which color?", "choices": ["Blue", "Green"]}])
+    acd.turn_card_cap.set(False)  # inbound answer leg: no request context
+    ev = _Event("Mango")
+    assert acd.maybe_rewrite_api_answer(ev, _Source("api_server"), SK) is True
+    assert ev.text.startswith('[clarify answered] Q: "Which color?" -> A: Mango.')
+    assert "shows its card natively" in ev.text
+    ev = _Event("2")  # entry consumed by the custom answer: no later hijack
+    assert not acd.maybe_rewrite_api_answer(ev, _Source("api_server"), SK)
+
+
+def test_no_card_prose_still_abandons_alongside_card_state():
+    # The abandon law survives for sessions that never declared the card cap,
+    # even while ANOTHER session is card-marked.
+    tok = acd.turn_card_cap.set(True)
+    _defer([{"qid": "q0", "question": "Which env?", "choices": ["a", "b"]}],
+           key="agent:main:api_server:dm:card-side")
+    acd.turn_card_cap.reset(tok)  # the other lane never declared the cap
+    _defer([{"qid": "q0", "question": "Which env?", "choices": ["a", "b"]}],
+           key="agent:main:api_server:dm:no-card")
+    ev = _Event("let's change topic entirely")
+    assert acd.maybe_rewrite_api_answer(ev, _Source("api_server"),
+                                        "agent:main:api_server:dm:no-card")
+    assert ev.text.startswith("let's")  # passed through, entry abandoned
+
+
+def test_verbatim_mode_unchanged_without_declaration():
+    reply = _defer([{"qid": "q0", "question": "Which env?",
+                     "choices": ["staging (Recommended)", "prod"]}])
+    assert "reproduced VERBATIM" in reply["notice"]
+    assert "Q: Which env?" in reply["notice"]
+    ev = _Event("staging")
+    assert acd.maybe_rewrite_api_answer(ev, _Source("api_server"), SK) is True
+    assert "numbered block in your reply" in ev.text
