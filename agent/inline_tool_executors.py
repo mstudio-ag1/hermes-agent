@@ -398,6 +398,7 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
     "clarify_one": _callback_tool(
         "tools.clarify_one_tool", "clarify_one_tool", "clarify_callback",
         ("question", "question"), ("choices", "choices"),
+        ("choice_details", "choice_details"),
     ),
     "read_terminal": _callback_tool(
         "tools.read_terminal_tool", "read_terminal_tool", "read_terminal_callback",
