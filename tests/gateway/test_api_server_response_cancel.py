@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import gateway.platforms.api_server_authority_runs as authority_runs
 import gateway.platforms.api_server_response_cancel as rc
-from hermes_state_runtime import RuntimeStoreError
+from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
 
 SESSION = "session-under-test"
 OTHER = "some-other-session"

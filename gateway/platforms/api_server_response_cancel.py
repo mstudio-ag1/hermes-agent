@@ -101,7 +101,7 @@ async def cancel_admissions(adapter_self: Any, rows: list) -> dict:
     the batch (the caller sees it as ``already_settled`` + ``error``, and it stays loud
     in agent.log)."""
     from gateway.platforms.api_server_authority_runs import stop_run
-    from hermes_state_runtime import RuntimeStoreError
+    from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
 
     cancelled: list[dict] = []
     stopping: list[dict] = []
